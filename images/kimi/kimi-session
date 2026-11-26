@@ -1,0 +1,10 @@
+#!/bin/bash
+python3 /opt/kimi-ctl/ctl.py sync >/dev/null 2>&1 || echo "[warn] could not sync models from Ollama"
+cd /workspace
+echo "Ollama model for Kimi: $(grep -m1 default_model /root/.kimi-code/config.toml)"
+if command -v "${KIMI_CMD:-kimi}" >/dev/null 2>&1; then
+  "${KIMI_CMD:-kimi}"
+else
+  echo "[warn] '${KIMI_CMD:-kimi}' not found on PATH - dropping to a shell"
+fi
+exec bash -l

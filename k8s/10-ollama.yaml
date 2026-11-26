@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-models
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi            # increase if you plan to pull big models
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  labels: {app: ollama}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}   # RWO volume -> never two pods at once
+  selector:
+    matchLabels: {app: ollama}
+  template:
+    metadata:
+      labels: {app: ollama}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false   # these pods never call the Kubernetes API
+      containers:
+        - name: ollama
+          image: __OLLAMA_IMAGE__          # replaced by deploy.sh (default: slim ollama-cpu)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: api, containerPort: 11434}
+          env:
+            - {name: OLLAMA_HOST, value: "0.0.0.0:11434"}
+            - {name: OLLAMA_ORIGINS, value: "*"}       # cluster-internal only
+            - {name: OLLAMA_KEEP_ALIVE, value: "30m"}
+            - {name: DEFAULT_MODEL, value: "qwen2.5:1.5b"}
+          lifecycle:
+            postStart:       # pull the default model in the background on first start
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - '(until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull "$DEFAULT_MODEL") >/proc/1/fd/1 2>&1 &'
+          readinessProbe:
+            httpGet: {path: /api/tags, port: 11434}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/tags, port: 11434}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            # Small defaults so it schedules on tiny clusters (Killercoda). For 7b+ models
+            # raise to e.g. requests {cpu: "2", memory: 6Gi} / limits {memory: 12Gi}.
+            # No CPU request on purpose: tiny single-node clusters reject pods otherwise
+            # ("Insufficient cpu"). The pod can still use any idle CPU.
+            requests: {memory: 512Mi}
+            limits:   {memory: 3Gi}
+            # GPU (needs NVIDIA device plugin): add  nvidia.com/gpu: 1  under limits
+          volumeMounts:
+            - {name: models, mountPath: /root/.ollama}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: ollama-models}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+spec:
+  selector: {app: ollama}
+  ports:
+    - {name: api, port: 11434, targetPort: 11434}

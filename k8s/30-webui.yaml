@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webui
+  labels: {app: webui}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: webui}
+  template:
+    metadata:
+      labels: {app: webui}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false   # these pods never call the Kubernetes API
+      containers:
+        - name: nginx
+          image: nginx:1.27-alpine
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+          resources:
+            requests: {memory: 32Mi}
+            limits:   {memory: 128Mi}
+          volumeMounts:
+            - {name: site, mountPath: /usr/share/nginx/html/index.html, subPath: index.html}
+            - {name: site, mountPath: /etc/nginx/conf.d/default.conf,   subPath: default.conf}
+            - {name: auth, mountPath: /etc/nginx/auth, readOnly: true}
+      volumes:
+        - name: site
+          configMap: {name: webui-files}
+        - name: auth
+          secret: {secretName: webui-auth}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webui
+spec:
+  type: NodePort                 # or use `./deploy.sh port-forward`, or add an Ingress
+  selector: {app: webui}
+  ports:
+    - {name: http, port: 80, targetPort: 8080, nodePort: 30080}
